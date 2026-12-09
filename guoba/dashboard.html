@@ -159,6 +159,7 @@
         <div class="cfg-grid">
           <label class="field"><span>配置热重载<em>改 config.json 后约 2 秒生效</em></span><input type="checkbox" id="cfg-autoReload"></label>
           <label class="field"><span>调试日志<em>每次转发打印方法、路径、状态码、耗时</em></span><input type="checkbox" id="cfg-debug"></label>
+          <label class="field"><span>启动时逐条打印路由<em>挂载多时只打一行汇总，排查映射时再开</em></span><input type="checkbox" id="cfg-verboseStartup"></label>
           <label class="field"><span>转发超时 (ms)<em>后端超时无响应则断开</em></span><input type="number" id="cfg-proxyTimeout" min="1000" max="600000" step="1000"></label>
         </div>
 

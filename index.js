@@ -26,6 +26,15 @@ import {
 import { forwardHttp, forwardWs } from './lib/proxy.js'
 import { StatusPage, STATUS_PATH, isStatusPath } from './lib/status-page.js'
 
+/* 启动明细走 debug：老版本 Yunzai 的 logger 没有 debug 方法，直接调会抛错。
+ * 兜底成 info —— 宁可多一行，也不能因为打日志把插件启动搞挂。 */
+function logDebug(msg) {
+  const lg = globalThis.logger
+  if (!lg) return
+  const fn = typeof lg.debug === 'function' ? lg.debug : lg.info
+  if (typeof fn === 'function') fn.call(lg, msg)
+}
+
 /* ------------------------------------------------------------------ *
  * 插件主类：只负责「装配」——
  *   - 启动时读配置，把路由装进运行时状态
@@ -120,7 +129,7 @@ export default class WebMount extends plugin {
     this.syncQuietLog()
 
     if (isReload) {
-      logger.mark(`[web-mount] 配置已热重载，当前生效 ${state.routes.length} 条路由`)
+      logDebug(`[web-mount] 配置已热重载，当前生效 ${state.routes.length} 条路由`)
     }
     if (state.firstRun) {
       // 首次安装：模板里没有预置路由（免得把别人的端口抄进自己的配置），
@@ -366,30 +375,40 @@ export default class WebMount extends plugin {
     forwardHttp(req, res, proxyPath, route)
   }
 
-  /* ---------- 启动日志 ---------- */
+  /* ---------- 启动日志 ---------- *
+   * 挂载一多，逐条打印会占掉一整屏，反而看不见真正要看的东西。所以分层：
+   *   mark  : 一行汇总（几条路由、自动派生了多少、开了哪些能力）
+   *   debug : 每条路由的映射细节，只有开了 verboseStartup 或调试日志才输出
+   * 真正需要人立刻注意的（端口无效、一条都没挂载）仍然是 warn，不受开关影响。
+   * -------------------------------------------------------------- */
   printRoutes() {
     const routes = state.displayRoutes && state.displayRoutes.length ? state.displayRoutes : state.routes
     const manual = routes.filter(r => !r.derived)
     const derived = routes.filter(r => r.derived)
     const skipped = state.allRoutes.filter(r => r.enable && !r.port)
-    for (const r of manual) {
+    const verbose = !!state.settings.verboseStartup || !!state.settings.debug
+
+    const lineOf = r => {
       const src = r.matchReferer ? `(来源 ${r.matchReferer})` : ''
       const mtd = r.matchMethod ? `(仅 ${r.matchMethod})` : ''
       const prefixTxt = r.prefix && r.prefix !== '/' ? r.prefix : ''
-      logger.mark(
-        `[web-mount] ${r.matchPath}${src}${mtd} -> ${r.host}:${r.port}${prefixTxt} 已挂载${r.ws ? '(含WS)' : ''}${r.name ? ' [' + r.name + ']' : ''}`,
-      )
-    }
-    for (const r of derived) {
-      logger.mark(`[web-mount] ${r.matchPath}(来源 ${r.matchReferer}) -> ${r.host}:${r.port}${r.prefix} 已自动生成`)
+      return r.derived
+        ? `${r.matchPath}${src} -> ${r.host}:${r.port}${r.prefix} 自动生成`
+        : `${r.matchPath}${src}${mtd} -> ${r.host}:${r.port}${prefixTxt}${r.ws ? '(含WS)' : ''}${r.name ? ' [' + r.name + ']' : ''}`
     }
 
-    if (manual.length) {
-      const list = manual.map(r => r.matchPath + (r.matchReferer ? `<${r.matchReferer}>` : '')).join(' ')
-      const extra = derived.length ? `（另自动生成 ${derived.length} 条 /api 分流）` : ''
-      logger.mark(`[web-mount] 启动完成，已挂载 ${manual.length} 条${extra}: ${list}`)
-    } else {
+    // 明细：默认降到 debug，需要时开 verboseStartup
+    for (const r of manual) logDebug(`[web-mount] ${lineOf(r)}`)
+    for (const r of derived) logDebug(`[web-mount] ${lineOf(r)}`)
+
+    if (!manual.length) {
       logger.warn('[web-mount] 还没有任何挂载。在状态页/锅巴里添加一条路由，或直接编辑 config.json')
+    } else {
+      // 汇总一行：路由名列表只在不长的时候带上，太长就省掉
+      const names = manual.map(r => r.matchPath + (r.matchReferer ? `<${r.matchReferer}>` : ''))
+      const list = names.length <= 8 ? ': ' + names.join(' ') : ''
+      const extra = derived.length ? `，自动派生 ${derived.length} 条 /api` : ''
+      logger.mark(`[web-mount] 已挂载 ${manual.length} 条路由${extra}${list}`)
     }
 
     if (skipped.length) {
@@ -398,20 +417,19 @@ export default class WebMount extends plugin {
           + skipped.map(r => `${r.name || r.matchPath}(port=${r.__invalidPort || r.port || '空'})`).join(' ; '),
       )
     }
+
+    // 能力开关压成一行：状态页 + 热重载 + 日志静音，逐条打没有信息量
+    const caps = []
     if (state.settings.statusPage) {
       const tk = state.settings.statusToken
-      logger.mark(
-        `[web-mount] 状态页: ${STATUS_PATH}${tk ? `（已设口令，长度 ${tk.length}）` : '（未设口令，建议公网暴露时设置）'}`,
-      )
+      caps.push(`状态页 ${STATUS_PATH}${tk ? '（已设口令）' : '（未设口令）'}`)
     }
-    if (state.settings.autoReload) {
-      logger.mark('[web-mount] 已开启配置热重载，修改 config.json 后约 2 秒自动生效')
-    }
-    if (state.settings.quietProxyLog && state.quietPaths.length) {
-      logger.mark(
-        `[web-mount] 已把 ${state.quietPaths.length} 条挂载路径的框架 HTTP 日志降级为 debug`
-          + '（避免请求头里的 Token 落到日志；设 quietProxyLog:false 可还原）',
-      )
+    if (state.settings.autoReload) caps.push('热重载已开')
+    if (state.settings.quietProxyLog && state.quietPaths.length) caps.push(`${state.quietPaths.length} 条路径日志静音`)
+    if (caps.length) logger.mark(`[web-mount] ${caps.join(' · ')}`)
+
+    if (manual.length && !verbose) {
+      logDebug('[web-mount] 路由明细已隐藏，设 verboseStartup:true 可在启动时逐条打印')
     }
   }
 }

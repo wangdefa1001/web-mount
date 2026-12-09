@@ -628,6 +628,7 @@
   function renderConfig(d) {
     $('cfg-autoReload').checked = !!d.autoReload;
     $('cfg-debug').checked = !!d.debug;
+    $('cfg-verboseStartup').checked = !!d.verboseStartup;
     $('cfg-statusPage').checked = !!d.statusPage;
     $('cfg-allowEmbed').checked = d.allowEmbed !== false;
     $('cfg-configEditor').checked = d.configEditor !== false;
@@ -686,6 +687,7 @@
     return {
       autoReload: $('cfg-autoReload').checked,
       debug: $('cfg-debug').checked,
+      verboseStartup: $('cfg-verboseStartup').checked,
       statusPage: $('cfg-statusPage').checked,
       allowEmbed: $('cfg-allowEmbed').checked,
       configEditor: $('cfg-configEditor').checked,

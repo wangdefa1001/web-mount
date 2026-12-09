@@ -87,6 +87,7 @@ git clone https://github.com/wangdefa1001/web-mount
 | `statusPage`            | `true`  | 开启 `/__web-mount__` 状态页                                                   |
 | `statusToken`           | 空      | 状态页口令，设置后才允许在页面里改配置。公网暴露务必设置                       |
 | `debug`                 | `false` | 每次转发打印方法、URL、状态码、耗时                                            |
+| `verboseStartup`        | `false` | 启动时逐条打印路由映射。默认只打一行汇总，挂载多时用这个展开                   |
 | `proxyTimeout`          | `30000` | 等待后端响应的超时（毫秒）。**SSE 请求不受此限制**                             |
 | `allowEmbed`            | `true`  | 允许页面被嵌进面板（转发时剥掉 `X-Frame-Options`）                             |
 | `configEditor`          | `true`  | 是否允许在页面里改配置                                                         |
@@ -95,6 +96,21 @@ git clone https://github.com/wangdefa1001/web-mount
 | `quietProxyLog`         | `true`  | 把已挂载路径从框架 HTTP 日志里降为 debug（那条日志会打出整份请求头，含 Token） |
 | `quietExtraPaths`       | `[]`    | 额外降级的前缀，给没被本插件接管的吵闹请求用；只改日志级别，`/` 会被忽略       |
 | `preserveHost`          | `true`  | 转发时保留客户端原始 `Host`。仅当后端只认自己的 Host 时才关                    |
+
+## 启动日志
+
+挂载一多，启动时逐条打印会占满一整屏。所以默认只留两行：
+
+```
+[web-mount] 已挂载 8 条路由，自动派生 3 条 /api: /zy /webui /qqbot-web /qinglong /site ...
+[web-mount] 状态页 /__web-mount__（未设口令） · 热重载已开 · 12 条路径日志静音
+```
+
+每条路由的映射明细（`/zy -> 127.0.0.1:8765/app` 这种）降到了 `debug`。要排查某条映射对不对，开 `verboseStartup`（状态页「全局设置 → 运行」或锅巴面板）就能在启动时逐条看到。
+
+**端口写错这类问题不会因为简化而消失**——无效端口仍然照常 `warn` 点名，一条路由都没配时也仍然有提示。
+
+> 路由名超过 8 条时，汇总行会省掉路径列表，只报条数（反正状态页里有完整表格）。
 
 ## 静音日志
 
@@ -218,6 +234,7 @@ npm run check   # lint + test，提交前跑这个
 <details>
 <summary>点开历史版本</summary>
 
+- **v1.5.19**：启动日志压成两行汇总，路由明细降到 debug，按需用 `verboseStartup` 展开
 - **v1.5.18**：静音日志独立成页签，实时预览生效前缀，点标签即可增删
 - **v1.5.17**：新增 `quietExtraPaths`，把没被本插件接管的吵闹请求也降级
 - **v1.5.16**：修正锅巴插件页示例的 `prefix`，必须带挂载前缀

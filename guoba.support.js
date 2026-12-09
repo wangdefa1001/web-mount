@@ -89,6 +89,13 @@ export function supportGuoba() {
           bottomHelpMessage: '开启后每次转发都会在控制台打印请求、状态码与耗时',
         },
         {
+          field: 'verboseStartup',
+          label: '启动时逐条打印路由',
+          component: 'Switch',
+          bottomHelpMessage:
+            '默认只在启动时打一行汇总（几条路由、自动派生多少）。挂载很多时逐条打印会占满屏幕，要排查某条映射对不对时再打开',
+        },
+        {
           field: 'quietProxyLog',
           label: '静音框架 HTTP 日志',
           component: 'Switch',

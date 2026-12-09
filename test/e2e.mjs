@@ -1603,6 +1603,83 @@ plugin.reloadConfig(true)
   echo.close()
 }
 
+/* ---------- 30. 启动日志分层：默认一行汇总，明细走 debug ----------
+ * 挂载一多，逐条打印会占满屏幕，把真正要看的东西挤没。
+ * 这里直接数「mark 级别的行数」，确认它不随路由条数线性增长。
+ */
+{
+  const marks = []
+  const realMark = globalThis.logger.mark
+  const realWarn = globalThis.logger.warn
+  globalThis.logger.mark = (...a) => marks.push(a.join(' '))
+  globalThis.logger.warn = (...a) => marks.push('WARN ' + a.join(' '))
+
+  const many = []
+  for (let i = 0; i < 12; i++) {
+    many.push({
+      enable: true,
+      name: '面板' + i,
+      matchPath: '/p' + i,
+      host: '127.0.0.1',
+      port: 8000 + i,
+      prefix: '/' + i,
+      autoApi: i % 2 === 0,
+    })
+  }
+  writeCfg({ routes: many, autoReload: true, statusPage: true, statusToken: '', quietProxyLog: true })
+  plugin.reloadConfig(true)
+  marks.length = 0
+  plugin.printRoutes()
+
+  const summary = marks.filter(m => m.includes('已挂载 12 条路由'))
+  check('启动日志：12 条路由（含 6 条自动派生）汇总成一条 mark', summary.length === 1, summary, 1)
+  check(
+    '启动日志：汇总里点出自动派生的条数',
+    summary[0] && summary[0].includes('自动派生 6 条 /api'),
+    summary[0],
+    '含「自动派生 6 条 /api」',
+  )
+  check('启动日志：总行数不随路由条数增长（≤3 行）', marks.length <= 3, marks.length, '<=3')
+  check('启动日志：路由名太多时不把长列表塞进汇总', summary[0] && !summary[0].includes('/p0'), summary[0], '不含 /p0')
+  check(
+    '启动日志：能力开关压成一行',
+    marks.some(m => m.includes('状态页') && m.includes('热重载已开')),
+    marks,
+    '含状态页 + 热重载',
+  )
+
+  // 打开 verboseStartup 才逐条打（走 debug，不影响默认输出）
+  const debugs = []
+  const realDebug = globalThis.logger.debug
+  globalThis.logger.debug = (...a) => debugs.push(a.join(' '))
+  writeCfg({ routes: many, autoReload: false, statusPage: false, verboseStartup: true })
+  plugin.reloadConfig(true)
+  marks.length = 0
+  debugs.length = 0
+  plugin.printRoutes()
+  const detail = debugs.filter(m => m.includes('->'))
+  check('启动日志：开 verboseStartup 后明细逐条打到 debug', detail.length === 18, detail.length, 18)
+  check('启动日志：开了明细也不会多出 mark 行', marks.length <= 2, marks.length, '<=2')
+  globalThis.logger.debug = realDebug
+
+  // 端口无效必须照旧醒目提示，不能被「简化」掉
+  writeCfg({ routes: [{ enable: true, name: '坏端口', matchPath: '/bad', port: 'abc' }], autoReload: false })
+  plugin.reloadConfig(true)
+  marks.length = 0
+  plugin.printRoutes()
+  check(
+    '启动日志：端口无效仍然 warn 点名（简化不能把错误一起简化掉）',
+    marks.some(m => m.startsWith('WARN') && m.includes('端口无效') && m.includes('坏端口')),
+    marks,
+    '含 WARN + 端口无效 + 坏端口',
+  )
+
+  globalThis.logger.mark = realMark
+  globalThis.logger.warn = realWarn
+  writeCfg({ routes: [], autoReload: false, statusPage: false })
+  plugin.reloadConfig(true)
+}
+
 /* ---------- 收尾 ---------- */
 server.close()
 for (const s of Object.values(BACKENDS))
