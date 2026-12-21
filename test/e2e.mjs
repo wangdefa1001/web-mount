@@ -840,7 +840,7 @@ plugin.reloadConfig(true)
   check('状态页：HTML 里没有彻底没人用的 id', orphanIds.length === 0, orphanIds, [])
 
   // 关键浮层必须真的带 backdrop-filter
-  const glassBlocks = ['.top', '.drawer-panel', '#toast', '.confirm']
+  const glassBlocks = ['.top', '.modal-hd', '#toast', '.confirm']
   const noGlass = glassBlocks.filter(sel => {
     const i = css.indexOf('\n' + sel + ' {')
     if (i < 0) return true
@@ -865,6 +865,57 @@ plugin.reloadConfig(true)
 
   // 不支持 backdrop-filter 时必须有降级（否则文字糊在背景上读不清）
   check('状态页：有 @supports 降级分支', /@supports not \(\(backdrop-filter/.test(css), false, true)
+
+  // 路由表即控制面板：每行能开关 / 编辑 / 删除，表头能新增 / 保存
+  check('状态页：路由表有启用列', html.includes('class="c-en"'), html.includes('class="c-en"'), true)
+  check('状态页：路由表有操作列', html.includes('class="c-act"'), html.includes('class="c-act"'), true)
+  check('状态页：表头有新增路由按钮', html.includes('id="btn-add"'), html.includes('id="btn-add"'), true)
+  check('状态页：表头有保存并应用按钮', html.includes('id="btn-save"'), html.includes('id="btn-save"'), true)
+  check('状态页：有路由编辑弹层', html.includes('id="rt-modal"'), html.includes('id="rt-modal"'), true)
+  check('状态页：每行有启用开关（事件委托）', src.includes('rt-enable-cb'), src.includes('rt-enable-cb'), true)
+  check(
+    '状态页：每行有编辑/删除按钮',
+    src.includes('data-rt-edit') && src.includes('data-rt-del'),
+    src.includes('data-rt-edit') && src.includes('data-rt-del'),
+    true,
+  )
+  check(
+    '状态页：开关改动走 toggleRoute',
+    src.includes('function toggleRoute'),
+    src.includes('function toggleRoute'),
+    true,
+  )
+  check(
+    '状态页：删除走 confirm 确认后移除',
+    src.includes('function deleteRoute') && src.includes('confirmBox('),
+    src.includes('function deleteRoute') && src.includes('confirmBox('),
+    true,
+  )
+  check(
+    '状态页：不再有右上角的配置抽屉入口',
+    !html.includes('id="btn-config"') && !html.includes('id="drawer"'),
+    !html.includes('id="btn-config"') && !html.includes('id="drawer"'),
+    true,
+  )
+  check(
+    '状态页：全局设置内联在页面里',
+    html.includes('id="settings-panel"'),
+    html.includes('id="settings-panel"'),
+    true,
+  )
+  check('状态页：路由表弹出层有遮罩关闭', src.includes('rt-modal-mask'), src.includes('rt-modal-mask'), true)
+  check(
+    '状态页：改完未保存时有提示条',
+    html.includes('id="rt-toolbar"') && html.includes('id="rt-dirty"'),
+    html.includes('id="rt-toolbar"'),
+    true,
+  )
+  check(
+    '状态页：非 2xx 的 JSON 错误体要把 message 带出来（不是只报状态码）',
+    /function fetchJson[\s\S]*?j\.message/.test(src),
+    /function fetchJson[\s\S]*?j\.message/.test(src),
+    true,
+  )
 
   // 前端脚本语法
   let syntaxOk = true

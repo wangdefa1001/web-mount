@@ -27,7 +27,6 @@
       <button class="btn icon" id="btn-more" title="更多操作" aria-label="更多操作" aria-expanded="false">
         <span class="ico">⋯</span>
       </button>
-      <button class="btn primary" id="btn-config" title="编辑全局设置与路由">配置</button>
       <div class="menu" id="menu" hidden>
         <button class="mi" id="btn-reload"><span>重载配置</span><em>重新读取 config.json，不重启</em></button>
         <button class="mi" id="btn-reset"><span>清空统计</span><em>请求数、错误数、流量图归零</em></button>
@@ -52,14 +51,28 @@
     <div class="spark-x"><span>60 秒前</span><span>30 秒前</span><span>现在</span></div>
   </section>
 
-  <section class="panel">
+  <section class="panel" id="routes-panel">
     <div class="panel-hd">
       <span>路由 <b id="cnt">0</b></span>
       <input class="search" id="q" placeholder="搜索 名称 / 路径 / 端口" type="search">
+      <button class="btn sm primary" id="btn-add" title="添加一条新路由">+ 添加路由</button>
+      <button class="btn sm" id="btn-save" disabled title="把改动写入 config.json 并立即生效">保存并应用</button>
     </div>
+
+    <div class="routes-msg" id="routes-msg" hidden></div>
+
+    <div class="rt-toolbar" id="rt-toolbar" hidden>
+      <span class="rt-dirty" id="rt-dirty"></span>
+      <div class="rt-tools">
+        <button class="btn sm" id="rt-discard" title="放弃所有改动，恢复成磁盘上的配置">放弃改动</button>
+        <button class="btn sm" id="rt-reset">还原</button>
+      </div>
+    </div>
+
     <div class="tw">
       <table>
         <thead><tr>
+          <th class="c-en">启用</th>
           <th data-k="name">名称 / 匹配</th>
           <th data-k="target">目标</th>
           <th data-k="count" class="ta-r">请求</th>
@@ -67,74 +80,27 @@
           <th data-k="lastStatus" class="ta-r">状态</th>
           <th data-k="lastMs" class="ta-r">耗时</th>
           <th data-k="lastAt" class="ta-r hide-sm">最近访问</th>
+          <th class="c-act">操作</th>
         </tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
   </section>
 
-  <footer class="foot">
-    <span id="foot-info"></span>
-    <span class="foot-hint">快捷键：<kbd>R</kbd> 刷新 · <kbd>F</kbd> 搜索 · <kbd>G</kbd> 配置 · <kbd>Esc</kbd> 关闭</span>
-  </footer>
-</div>
-<div id="toast" role="status" aria-live="polite"></div>
-
-<!-- 确认条：替代原生 confirm（原生会阻塞渲染与自动刷新，样式也不可控） -->
-<div class="confirm" id="confirm" hidden role="alertdialog" aria-live="assertive">
-  <span class="cf-t"></span>
-  <span class="cf-b">
-    <button class="btn" id="cf-no">取消</button>
-    <button class="btn primary" id="cf-ok">确定</button>
-  </span>
-</div>
-
-<!-- 页面查看器：在面板内打开已挂载的服务 -->
-<div class="viewer" id="viewer" hidden>
-  <div class="viewer-bar">
-    <span class="vt" id="viewer-title"></span>
-    <div class="vr">
-      <a class="btn" id="viewer-open" href="#" target="_blank" rel="noopener">新标签打开</a>
-      <button class="btn" id="viewer-close">关闭</button>
+  <section class="panel" id="settings-panel">
+    <div class="panel-hd">
+      <span>全局设置</span>
+      <span class="muted">改完点「保存并应用」</span>
     </div>
-  </div>
-  <iframe id="viewer-frame" title="服务页面" referrerpolicy="same-origin"></iframe>
-</div>
-
-<!-- 配置抽屉 -->
-<div class="drawer" id="drawer" hidden>
-  <div class="drawer-mask" id="drawer-mask"></div>
-  <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="配置">
-    <div class="drawer-hd">
-      <div class="dh-t">
-        <span>配置</span>
-        <span class="dh-s" id="dh-sub">全局设置与路由</span>
-      </div>
-      <button class="btn icon" id="cfg-close" title="关闭（Esc）" aria-label="关闭">
-        <span class="ico">✕</span>
-      </button>
-    </div>
-
-    <div class="drawer-tabs" role="tablist">
-      <button class="tab on" role="tab" data-tab="routes" aria-selected="true">路由 <b id="tab-cnt">0</b></button>
-      <button class="tab" role="tab" data-tab="quieter" aria-selected="false">静音日志</button>
-      <button class="tab" role="tab" data-tab="settings" aria-selected="false">全局设置</button>
-    </div>
-
-    <div class="drawer-body">
+    <div class="pane-body">
       <div class="cfg-note" id="cfg-note" hidden></div>
 
-      <div class="tabpane" id="pane-routes">
-        <div class="pane-bar">
-          <p class="cfg-tip">
-            勾选「自动 /api」后，该页面里以绝对路径 <code>/api/...</code> 发出的请求会自动分到同一后端，不必再手工加一条 <code>/api</code> 路由。
-          </p>
-          <button class="btn sm primary" id="cfg-add">+ 新增路由</button>
-        </div>
-        <div class="cfg-routes" id="cfg-routes"></div>
+      <div class="drawer-tabs" role="tablist">
+        <button class="tab on" role="tab" data-tab="quieter" aria-selected="true">静音日志</button>
+        <button class="tab" role="tab" data-tab="settings" aria-selected="false">运行与安全</button>
       </div>
 
-      <div class="tabpane" id="pane-quieter" hidden>
+      <div class="tabpane" id="pane-quieter">
         <h4>框架 HTTP 日志</h4>
         <p class="cfg-tip">
           Yunzai 对每个请求都会打一条 <code>HTTP GET 请求 { headers }</code>，把整份请求头（含 <code>cookie</code>、<code>authorization</code>）写进日志。这里的开关控制它。
@@ -178,15 +144,52 @@
         </div>
       </div>
     </div>
+  </section>
 
-    <div class="drawer-ft">
-      <span class="muted" id="cfg-status"></span>
-      <div class="ft-btns">
-        <button class="btn" id="cfg-reload">还原</button>
-        <button class="btn primary" id="cfg-save">保存并应用</button>
-      </div>
+  <footer class="foot">
+    <span id="foot-info"></span>
+    <span class="foot-hint">快捷键：<kbd>R</kbd> 刷新 · <kbd>F</kbd> 搜索 · <kbd>Esc</kbd> 关闭</span>
+  </footer>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<!-- 确认条：替代原生 confirm（原生会阻塞渲染与自动刷新，样式也不可控） -->
+<div class="confirm" id="confirm" hidden role="alertdialog" aria-live="assertive">
+  <span class="cf-t"></span>
+  <span class="cf-b">
+    <button class="btn" id="cf-no">取消</button>
+    <button class="btn primary" id="cf-ok">确定</button>
+  </span>
+</div>
+
+<!-- 路由编辑弹层：点一行「编辑」打开，保存直接落盘 -->
+<div class="modal" id="rt-modal" hidden>
+  <div class="modal-mask" id="rt-modal-mask"></div>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="rt-modal-title">
+    <div class="modal-hd">
+      <span id="rt-modal-title">编辑路由</span>
+      <button class="btn icon" id="rt-modal-close" title="关闭（Esc）" aria-label="关闭">
+        <span class="ico">✕</span>
+      </button>
     </div>
-  </aside>
+    <div class="modal-body" id="rt-modal-body"></div>
+    <div class="modal-ft">
+      <button class="btn" id="rt-modal-cancel">取消</button>
+      <button class="btn primary" id="rt-modal-save">保存并应用</button>
+    </div>
+  </div>
+</div>
+
+<!-- 页面查看器：在面板内打开已挂载的服务 -->
+<div class="viewer" id="viewer" hidden>
+  <div class="viewer-bar">
+    <span class="vt" id="viewer-title"></span>
+    <div class="vr">
+      <a class="btn" id="viewer-open" href="#" target="_blank" rel="noopener">新标签打开</a>
+      <button class="btn" id="viewer-close">关闭</button>
+    </div>
+  </div>
+  <iframe id="viewer-frame" title="服务页面" referrerpolicy="same-origin"></iframe>
 </div>
 
 <script src="dashboard.js"></script>
