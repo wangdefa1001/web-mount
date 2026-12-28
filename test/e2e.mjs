@@ -1731,6 +1731,269 @@ plugin.reloadConfig(true)
   plugin.reloadConfig(true)
 }
 
+/* ---------- 31. 状态页：写操作只认 POST，HTTPS 下 Cookie 补 Secure ----------
+ * SameSite=Lax 只挡得住跨站 POST / 子请求，跨站「顶层导航」（点链接、表单 GET）
+ * 照样带上 Cookie，所以 /reload /reset 这类动状态的接口必须限定 POST。
+ * Cookie 不带 Secure 时，HTTPS 页面的一次明文请求就可能把它捎出去。
+ */
+{
+  writeCfg({ statusToken: 'sec-pass', statusPage: true, autoReload: false, debug: false, routes: [] })
+  plugin.reloadConfig(true)
+
+  const login = await req('/__web-mount__', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'token=sec-pass',
+  })
+  const setCookie = String(login.headers['set-cookie'] || '')
+  const cookie = setCookie.split(';')[0]
+  check(
+    '状态页：明文 HTTP 登录不补 Secure（否则 http 下登录态发不出去）',
+    !/;\s*secure\b/i.test(setCookie),
+    setCookie,
+    '不含 Secure',
+  )
+
+  const loginHttps = await req('/__web-mount__', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-proto': 'https' },
+    body: 'token=sec-pass',
+  })
+  const setCookieHttps = String(loginHttps.headers['set-cookie'] || '')
+  check(
+    '状态页：经 HTTPS（x-forwarded-proto）登录时补 Secure',
+    /;\s*secure\b/i.test(setCookieHttps),
+    setCookieHttps,
+    '含 Secure',
+  )
+  check(
+    '状态页：Secure 之外该有的属性没丢（HttpOnly / SameSite=Lax）',
+    /httponly/i.test(setCookieHttps) && /samesite=lax/i.test(setCookieHttps),
+    setCookieHttps,
+    '含 HttpOnly + SameSite=Lax',
+  )
+
+  const getReload = await req('/__web-mount__/reload', { headers: { cookie } })
+  check('状态页：GET /reload 被拒（405）', getReload.status === 405, getReload.status, 405)
+  check(
+    '状态页：405 带上 Allow: POST',
+    String(getReload.headers.allow || '').toUpperCase() === 'POST',
+    getReload.headers.allow,
+    'POST',
+  )
+  const getReset = await req('/__web-mount__/reset', { headers: { cookie } })
+  check('状态页：GET /reset 被拒（405）', getReset.status === 405, getReset.status, 405)
+
+  const postReload = await req('/__web-mount__/reload', { method: 'POST', headers: { cookie } })
+  check(
+    '状态页：POST /reload 照常工作',
+    postReload.status === 200 && !!postReload.json && postReload.json.ok === true,
+    postReload.status,
+    200,
+  )
+  const postReset = await req('/__web-mount__/reset', { method: 'POST', headers: { cookie } })
+  check('状态页：POST /reset 照常工作', postReset.status === 200, postReset.status, 200)
+
+  // 未登录时该先看到 401，别让方法检查把鉴权顺序弄反
+  const anon = await req('/__web-mount__/reset')
+  check('状态页：未登录访问 /reset 仍然先 401', anon.status === 401, anon.status, 401)
+
+  // 脚本用的 x-wm-token 头照样能过（改成了定长比较，不是把这条路堵了）
+  const byHeader = await req('/__web-mount__?format=json', { headers: { 'x-wm-token': 'sec-pass' } })
+  check('状态页：x-wm-token 头仍然可用', byHeader.status === 200, byHeader.status, 200)
+  const wrongHeader = await req('/__web-mount__?format=json', { headers: { 'x-wm-token': 'sec-pass-x' } })
+  check('状态页：错的 x-wm-token 被拒', wrongHeader.status === 401, wrongHeader.status, 401)
+
+  writeCfg({ statusToken: '', statusPage: true, routes: [], autoReload: false, debug: false })
+  plugin.reloadConfig(true)
+}
+
+/* ---------- 32. 登录限流表不会无限涨 ----------
+ * 公网暴露的状态页天天被扫，记录只进不出会把内存吃光。
+ */
+{
+  const now = Date.now()
+  const map = state0.loginFails
+  map.clear()
+  map.set('1.1.1.1', { n: 3, until: 0, at: now - 2 * 3600 * 1000 }) // 两小时前失败过，早该忘
+  map.set('2.2.2.2', { n: 0, until: now + 30000, at: now - 2 * 3600 * 1000 }) // 还在锁定期
+  map.set('3.3.3.3', { n: 2, until: 0, at: now - 1000 }) // 刚失败过
+
+  plugin.status.sweepLoginFails(now)
+  check('限流表：过期的 IP 被清掉', !map.has('1.1.1.1'), [...map.keys()], '不含 1.1.1.1')
+  check('限流表：还在锁定期的不清', map.has('2.2.2.2'), [...map.keys()], '含 2.2.2.2')
+  check('限流表：最近的失败计数留着', map.has('3.3.3.3'), [...map.keys()], '含 3.3.3.3')
+
+  map.clear()
+  for (let i = 0; i < 1200; i++) map.set(`10.0.${i >> 8}.${i & 255}`, { n: 1, until: 0, at: now })
+  plugin.status.sweepLoginFails(now)
+  check('限流表：条目数有上限（1000）', map.size === 1000, map.size, 1000)
+  check(
+    '限流表：超限时淘汰最旧的（最新的还在）',
+    !map.has('10.0.0.0') && map.has('10.0.4.175'),
+    [map.has('10.0.0.0'), map.has('10.0.4.175')],
+    [false, true],
+  )
+  map.clear()
+}
+
+/* ---------- 33. WS 握手：转发头补齐 / 握手超时 / 客户端提前断开 ---------- *
+ * WS 握手以前缺 x-forwarded-for / -proto（HTTP 有）、没有握手超时、
+ * 客户端提前关页面时上游连接还挂着。
+ */
+{
+  const seen = []
+  const closed = []
+  const wsSrv = http.createServer((rq, rs) => {
+    rs.writeHead(200)
+    rs.end('plain')
+  })
+  // 后端侧记「这条连接有没有断」：allowHalfOpen 的 socket 只挂 end 不挂 close，
+  // 两个都记才不会因为对端是正常 FIN 而漏判
+  const gone = url => {
+    if (!closed.includes(url)) closed.push(url)
+  }
+  wsSrv.on('upgrade', (rq, sock) => {
+    seen.push(rq.headers)
+    sock.on('end', () => gone(rq.url))
+    sock.on('close', () => gone(rq.url))
+    if (rq.url.startsWith('/wsh/hang')) return // 收了握手但永不回 101
+    if (rq.url.startsWith('/wsh/slow')) {
+      // 慢吞吞才回 101 —— 给「客户端在握手途中就走了」留出窗口
+      setTimeout(() => {
+        if (sock.destroyed) return
+        sock.write(
+          'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: dummy\r\n\r\n',
+        )
+      }, 400)
+      return
+    }
+    if (rq.url.startsWith('/wsh/reject')) {
+      sock.end('HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 6\r\n\r\nreject')
+      return
+    }
+    sock.write(
+      'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: dummy\r\n\r\n',
+    )
+  })
+  await new Promise(r => wsSrv.listen(8792, '127.0.0.1', r))
+
+  writeCfg({
+    proxyTimeout: 1000, // 下限就是 1000ms；写更小会被回落成默认 30s
+    routes: [
+      { enable: true, name: 'WS 头', matchPath: '/wsh', host: '127.0.0.1', port: 8792, prefix: '/wsh', ws: true },
+    ],
+    autoReload: false,
+    statusPage: false,
+    debug: false,
+  })
+  plugin.reloadConfig(true)
+
+  const upgradeRaw = (pathname, { abortAfter = 0, wait = 1500 } = {}) =>
+    new Promise(resolve => {
+      const chunks = []
+      const s = net.connect(PORT, '127.0.0.1', () => {
+        s.write(
+          `GET ${pathname} HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n`
+            + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+        )
+        if (abortAfter) setTimeout(() => s.destroy(), abortAfter)
+      })
+      s.on('data', c => chunks.push(c))
+      const done = () => resolve(Buffer.concat(chunks).toString('utf8'))
+      s.on('close', done)
+      s.on('error', done)
+      setTimeout(() => {
+        s.destroy()
+        done()
+      }, wait)
+    })
+
+  seen.length = 0
+  const ok = await upgradeRaw('/wsh/live', { wait: 500 })
+  const first = seen[0] || {}
+  check(
+    'WS 转发头：后端收到 x-forwarded-for',
+    String(first['x-forwarded-for'] || '').includes('127.0.0.1'),
+    first['x-forwarded-for'],
+    '含 127.0.0.1',
+  )
+  check(
+    'WS 转发头：后端收到 x-forwarded-proto',
+    first['x-forwarded-proto'] === 'http',
+    first['x-forwarded-proto'],
+    'http',
+  )
+  check('WS 转发头：握手依旧成功（101）', /^HTTP\/1\.1 101/.test(ok), ok.split('\r\n')[0], 'HTTP/1.1 101 ...')
+
+  // 后端收了握手却迟迟不回 101 —— 不能一直挂着，按 proxyTimeout 回 504
+  const t0 = Date.now()
+  const timedOut = await upgradeRaw('/wsh/hang', { wait: 3000 })
+  const spent = Date.now() - t0
+  check('WS 握手超时：客户端拿到 504', /^HTTP\/1\.1 504/.test(timedOut), timedOut.split('\r\n')[0], 'HTTP/1.1 504 ...')
+  check('WS 握手超时：按 proxyTimeout 及时返回', spent < 2200, spent, '<2200ms')
+
+  // 后端不收升级、回了普通 200 —— 回 502，但要把对方状态码说清楚
+  const rejected = await upgradeRaw('/wsh/reject', { wait: 1200 })
+  check('WS 非 101：客户端拿到 502', /^HTTP\/1\.1 502/.test(rejected), rejected.split('\r\n')[0], 'HTTP/1.1 502 ...')
+  check('WS 非 101：说明里带上后端状态码', rejected.includes('返回 200'), rejected.slice(0, 200), '含「返回 200」')
+
+  // 客户端握手还没完就断开 —— 上游那条也要跟着销毁，别让后端挂着一条没人读的连接
+  closed.length = 0
+  await upgradeRaw('/wsh/slow', { abortAfter: 60, wait: 400 })
+  await new Promise(r => setTimeout(r, 300))
+  check('WS 客户端提前断开：上游连接被销毁', closed.includes('/wsh/slow'), closed, ['/wsh/slow'])
+
+  writeCfg({ routes: [], autoReload: false, statusPage: false, debug: false })
+  plugin.reloadConfig(true)
+  wsSrv.close()
+}
+
+/* ---------- 34. 逐跳头清理（RFC 9110 §7.6.1） ----------
+ * 前端再套一层 nginx / Cloudflare 时，透传 Connection 点名的字段会出协议怪象。
+ */
+{
+  const hop = http.createServer((rq, rs) => {
+    rs.writeHead(200, {
+      'content-type': 'application/json',
+      connection: 'keep-alive, x-resp-hop',
+      'x-resp-hop': 'leak',
+      'x-keep-me': 'yes',
+      'proxy-authenticate': 'Basic realm="x"',
+    })
+    rs.end(JSON.stringify({ headers: rq.headers }))
+  })
+  await new Promise(r => hop.listen(8794, '127.0.0.1', r))
+
+  writeCfg({
+    routes: [{ enable: true, name: '逐跳头后端', matchPath: '/hop', host: '127.0.0.1', port: 8794, prefix: '/' }],
+    autoReload: false,
+    statusPage: false,
+    debug: false,
+  })
+  plugin.reloadConfig(true)
+
+  const r = await req('/hop/x', {
+    headers: { connection: 'keep-alive, x-req-hop', 'x-req-hop': 'leak', te: 'trailers' },
+  })
+  const seen = (r.json && r.json.headers) || {}
+  check('逐跳头：请求里 Connection 点名的字段不转给后端', seen['x-req-hop'] === undefined, seen['x-req-hop'], undefined)
+  check('逐跳头：请求的 TE 不转给后端', seen.te === undefined, seen.te, undefined)
+  check('逐跳头：普通请求头照常保留', seen.host === `127.0.0.1:${PORT}`, seen.host, `127.0.0.1:${PORT}`)
+  check('逐跳头：响应里 Connection 点名的字段被清掉', !('x-resp-hop' in r.headers), r.headers['x-resp-hop'], undefined)
+  check(
+    '逐跳头：响应里 Proxy-Authenticate 被清掉',
+    !('proxy-authenticate' in r.headers),
+    r.headers['proxy-authenticate'],
+    undefined,
+  )
+  check('逐跳头：普通响应头保留', r.headers['x-keep-me'] === 'yes', r.headers['x-keep-me'], 'yes')
+
+  writeCfg({ routes: [], autoReload: false, statusPage: false, debug: false })
+  plugin.reloadConfig(true)
+  hop.close()
+}
+
 /* ---------- 收尾 ---------- */
 server.close()
 for (const s of Object.values(BACKENDS))

@@ -161,11 +161,11 @@ Yunzai 对每个请求都打一条 `HTTP GET 请求 { headers }`，会把整份�
 
 ```
 GET  /__web-mount__?format=json     # 完整状态（需登录，或带 x-wm-token: <口令>）
-POST /__web-mount__/reload          # 重载配置
-POST /__web-mount__/reset           # 清空统计
+POST /__web-mount__/reload          # 重载配置（GET 会被 405 拒绝）
+POST /__web-mount__/reset           # 清空统计（GET 会被 405 拒绝）
 ```
 
-口令登录后下发 `wm_auth` Cookie（HttpOnly，7 天），连错 5 次锁该 IP 60 秒。
+口令登录后下发 `wm_auth` Cookie（HttpOnly、SameSite=Lax，7 天；经 HTTPS 访问时自动加 `Secure`），连错 5 次锁该 IP 60 秒。`/reload`、`/reset` 只认 POST——`SameSite=Lax` 挡得住跨站 POST，却挡不住跨站顶层 GET 导航，所以带副作用的接口不能留给 GET。
 
 **直连后端探测**——排查「页面能开但没数据」最快的手段，绕过浏览器直接问后端：
 
@@ -240,6 +240,7 @@ npm run check   # lint + test，提交前跑这个
 <details>
 <summary>点开历史版本</summary>
 
+- **v1.5.21**：状态页接口收紧（写操作只认 POST、口令比较走定长比较、HTTPS 补 Secure Cookie）；登录限流表会清过期并限容；WS 握手补超时与提前断开清理、补齐 x-forwarded-*；转发统一清逐跳头
 - **v1.5.20**：配置区并入路由表（开关 / 编辑 / 删除 / 新增 / 保存）；全局设置移到页面底部并分页签；去掉右上角配置抽屉；保存失败显示后端给出的真实原因
 - **v1.5.19**：启动日志压成两行汇总，路由明细降到 debug，按需用 `verboseStartup` 展开
 - **v1.5.18**：静音日志独立成页签，实时预览生效前缀，点标签即可增删
